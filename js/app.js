@@ -231,11 +231,12 @@ function render() {
   if (S.view === 'fluxo') { // abre a tabela com 2 meses antes do atual à vista
     const tw = main.querySelector('.dretw'), th = tw?.querySelector('thead tr:last-child th.cur'), c0 = tw?.querySelector('thead tr:last-child th');
     if (th && c0) tw.scrollLeft = Math.max(0, th.offsetLeft - c0.offsetWidth - th.offsetWidth * 2);
+    const ch = main.querySelector('.mchips'), on = ch?.querySelector('.on'); if (ch && on) ch.scrollLeft = on.offsetLeft - ch.clientWidth / 2 + on.offsetWidth / 2;
   }
 }
 function renderStatus() {
   const st = { ok: ['sincronizado', 'var(--good)'], pendente: ['enviando…', 'var(--accent)'], conectando: ['conectando', 'var(--ink-3)'], lento: ['offline · salvo no aparelho', 'var(--warn)'], erro: ['erro ao sincronizar', 'var(--bad)'], local: ['só neste navegador', 'var(--warn)'], login: ['desconectado', 'var(--ink-3)'], demo: ['exemplo', 'var(--accent)'] }[S.demo ? 'demo' : S.status] || ['', ''];
-  const el = $('#status'); el.textContent = st[0]; el.style.setProperty('--st', st[1]);
+  const el = $('#status'); el.textContent = st[0]; el.title = st[0]; el.style.setProperty('--st', st[1]);
   const b = $('#banner');
   if (S.demo) { b.hidden = false; b.innerHTML = `<div class="wrap"><b>Dados de exemplo.</b> Nada aqui é salvo. <span class="sp"></span><button class="btn sm" data-act="sairDemo">Sair do exemplo</button></div>`; }
   else if (S.status === 'local') { b.hidden = false; b.innerHTML = `<div class="wrap">Firebase não configurado: salvando só neste navegador. Veja o README para ativar o login e a sincronização.</div>`; }
@@ -600,7 +601,7 @@ function vFluxo(R) {
   const grupo = g => {
     const on = ab.has(g.id);
     return `<tr class="g"><td><button class="fxg" data-act="fxToggle" data-g="${g.id}" aria-expanded="${on}">${chev}<span class="sg ${g.sinal === '+' ? 'mais' : 'menos'}">(${g.sinal})</span>${g.nome}</button></td>${g.tot.map((v, i) => cel(v, g.pend[i], i)).join('')}</tr>
-    ${g.det.map(d => `<tr class="d ${d.prv ? 'prv' : ''}" data-of="${g.id}" ${on ? '' : 'hidden'}><td title="${esc(d.nome)}">${esc(d.nome)}</td>${d.v.map((v, i) => d.prv && cols[i] >= atual
+    ${g.det.map(d => `<tr class="d ${d.prv ? 'prv' : ''}" ${d.prv ? '' : `data-of="${g.id}" ${on ? '' : 'hidden'}`}><td title="${esc(d.nome)}">${d.prv ? '<span class="prvtag">★</span>Previsão de compras' : esc(d.nome)}</td>${d.v.map((v, i) => d.prv && cols[i] >= atual
       ? `<td class="r num ${st(cols[i])} est"><button class="cellbtn ${S.cfg.prevMes[cols[i]] != null ? 'mk' : ''}" data-act="editPrev" data-s="${cols[i]}" aria-label="Alterar previsão de ${L.fmtYM(cols[i])}">${fmt(v)}</button></td>`
       : cel(v, d.pend[i], i)).join('')}</tr>`).join('')}`;
   };
@@ -655,16 +656,43 @@ function vFluxo(R) {
     ${X.grupos.map(grupo).join('')}
     <tr class="res"><td><span class="sg">(=)</span>Sobra do mês</td>${X.sobra.map((v, i) => cel(v, cols[i] >= atual, i, v < -0.5 ? 'neg' : v > 0.5 ? 'pos' : '')).join('')}</tr>
     ${X.saldo ? `<tr class="ind sal"><td>Saldo da conta no fim do mês</td>${X.saldo.map((v, i) => cel(v, v != null, i, v != null && v < 0 ? 'neg' : '')).join('')}</tr>`
-      : `<tr class="ind"><td>Sobra acumulada <small class="mut">(informe o saldo para ver o da conta)</small></td>${X.acum.map((v, i) => cel(v, v != null, i, v != null && v < 0 ? 'neg' : '')).join('')}</tr>`}
+      : `<tr class="ind"><td>Sobra acumulada</td>${X.acum.map((v, i) => cel(v, v != null, i, v != null && v < 0 ? 'neg' : '')).join('')}</tr>`}
     <tr class="ind"><td>Taxa de poupança</td>${X.taxa.map((v, i) => `<td class="r num ${st(cols[i])} ${v != null && v < S.cfg.metaTaxa ? 'neg' : ''}">${v == null ? '<span class="mut">–</span>' : pct(v)}</td>`).join('')}</tr>
   </tbody></table></div>
-  <p class="sub">Em itálico: o que ainda não foi lançado (fixos a cobrar, previsões). No mês atual, passe o mouse no valor para ver lançado × previsto. Toque no mês para abrir o painel dele.</p>
+  ${fxMobile(X, A)}
+  <p class="sub">Em itálico: o que ainda não foi lançado (fixos a cobrar, previsões). <b>★ Previsão de compras</b> é quanto você se permite gastar no dia a dia além de fixos e parcelas; no mês atual já desconta o que foi gasto, e tocar no valor muda a previsão.${X.saldo ? '' : ' Informe o saldo da conta para ver o saldo previsto mês a mês.'}</p>
   <div class="fxtools">
     <section class="card prevcard"><h3>Previsão de compras <small>cartão + Pix do dia a dia</small></h3>
       <label class="f" style="margin-top:10px">Quanto pretende gastar por mês<input class="i num" id="prev-var" inputmode="decimal" placeholder="${brl0(varMedia())} (média)" value="${S.cfg.prevVar != null ? S.cfg.prevVar.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : ''}"></label>
       <p class="sub">Além de fixos e parcelas. No mês atual, o que você já gastou é descontado. Para mudar a partir de um mês, abra <b>Fatura do cartão</b> na tabela e toque no valor da linha <b>Previsão de compras</b>. Vazio usa a média dos meses fechados (${brl0(varMedia())}).</p>
     </section>
     ${cardPrevistos(R)}
+  </div>`;
+}
+function fxMobile(X, A) {
+  const { cols, atual } = X, ab = fluxoAbertos();
+  let s = S.fxMes && cols.includes(S.fxMes) ? S.fxMes : (cols.includes(atual) ? atual : cols[3]);
+  const i = cols.indexOf(s), st = c => c < atual ? 'real' : c === atual ? 'aberto' : 'prev';
+  const ST = { real: 'Realizado', aberto: 'Mês atual', prev: 'Previsto' };
+  const fmt = v => v == null || Math.abs(v) < 0.5 ? '–' : (v < 0 ? '−' : '') + brl0(Math.abs(v));
+  const est = (v, p) => s > atual || Math.abs(p || 0) >= 0.5 ? 'est' : '';
+  const chev = '<svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const sobra = X.sobra[i], saldo = X.saldo ? X.saldo[i] : null, acum = X.acum ? X.acum[i] : null;
+  return `<div class="fxmob">
+    <div class="mchips" role="tablist">${cols.map(c => `<button role="tab" class="${st(c)} ${c === s ? 'on' : ''}" aria-selected="${c === s}" data-act="fxMes" data-s="${c}">${L.fmtYM(c)}</button>`).join('')}</div>
+    <section class="card mcard">
+      <div class="row" style="justify-content:space-between"><b class="mtit">${L.fmtYMlong(s)}</b><span class="pill ${st(s) === 'aberto' ? 'acc' : ''}">${ST[st(s)]}</span></div>
+      <div class="mres"><div><span class="lbl">Sobra do mês</span><b class="num ${sobra < -0.5 ? 'neg' : sobra > 0.5 ? 'pos' : ''} ${s >= atual ? 'est' : ''}">${fmt(sobra)}</b></div>
+        ${saldo != null ? `<div><span class="lbl">Saldo da conta no fim</span><b class="num ${saldo < 0 ? 'neg' : ''} est">${fmt(saldo)}</b></div>` : acum != null ? `<div><span class="lbl">Sobra acumulada</span><b class="num est">${fmt(acum)}</b></div>` : ''}</div>
+      ${X.grupos.filter(g => g.id !== 'prev' || Math.abs(g.tot[i]) >= 0.5).map(g => { const on = ab.has(g.id); return `<div class="mg">
+        <button class="mgh" data-act="fxToggle" data-g="${g.id}" aria-expanded="${on}">${chev}<span class="sg ${g.sinal === '+' ? 'mais' : 'menos'}">(${g.sinal})</span><span class="mgn">${g.nome}</span><b class="num ${est(g.tot[i], g.pend[i])}">${fmt(g.tot[i])}</b></button>
+        ${g.det.filter(d => d.prv || Math.abs(d.v[i]) >= 0.5).map(d => d.prv
+          ? (s >= atual ? `<button class="mprv" data-act="editPrev" data-s="${s}"><span><span><span class="prvtag">★</span>Previsão de compras</span><small>${s === atual ? `falta gastar · já foram ${brl0(A.gasto)}` : 'toque para mudar'}</small></span><b class="num">${fmt(d.v[i])}</b></button>` : '')
+          : `<div class="mrow" ${on ? '' : 'hidden'} data-of="${g.id}"><span>${esc(d.nome)}</span><b class="num ${est(d.v[i], d.pend[i])}">${fmt(d.v[i])}</b></div>`).join('')}
+      </div>`; }).join('')}
+      <div class="mrow tx"><span>Taxa de poupança</span><b class="num ${X.taxa[i] != null && X.taxa[i] < S.cfg.metaTaxa ? 'neg' : ''}">${X.taxa[i] == null ? '–' : pct(X.taxa[i])}</b></div>
+      <button class="btn sm" style="margin-top:10px;width:100%" data-act="irMes" data-s="${s}">Abrir o painel de ${L.fmtYM(s)}</button>
+    </section>
   </div>`;
 }
 function salvarPrevisto() {
@@ -734,7 +762,7 @@ function vFixos(R) {
   const bloco = (t, tit) => {
     const l = fx.filter(f => f.t === t).sort((a, b) => b.v - a.v);
     return `<section class="card"><h3>${tit} <small>${brl(sum(l.filter(f => ativos.includes(f)), f => f.v))}/mês</small></h3>
-    ${l.length ? `<div class="tw" style="margin-top:10px;border:0"><table><thead><tr><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
+    ${l.length ? `<div class="tw" style="margin-top:10px;border:0"><table class="stk stk-fx"><thead><tr><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
     ${l.map(f => `<tr class="click" data-act="editFixo" data-id="${esc(f.id)}" style="${ativos.includes(f) ? '' : 'opacity:.5'}"><td>${esc(f.desc)}${f.auto && !f.rev ? ' <span class="pill acc">novo</span>' : ''}<span class="d2">${f.dia === 'util' ? 'último dia útil' : 'dia ' + f.dia}${f.t === 'd' ? (f.pg === 'cc' ? ' · cartão' : ' · conta') : ''}${f.chave ? ' · reconhecido na fatura' : ''}${f.fim ? ` · até ${L.fmtYM(f.fim)}` : ''}${f.ini && f.ini > R ? ` · a partir de ${L.fmtYM(f.ini)}` : ''}</span></td><td><select class="i catsel" data-act="fixoCatSel" data-id="${esc(f.id)}" aria-label="Categoria de ${esc(f.desc)}">${optCats(f.t, f.cat)}</select></td><td class="r num">${brl(f.v)}</td></tr>`).join('')}
     </tbody></table></div>` : `<p class="mut">Nenhum cadastrado.</p>`}
     <button class="btn sm" style="margin-top:10px" data-act="novoFixo" data-t="${t}">Adicionar ${t === 'r' ? 'receita' : 'despesa'} fixa</button></section>`;
@@ -803,7 +831,7 @@ function secImportadas() {
   const dupl = L.comprasDuplicadas(S.items, F());
   return `<section class="card sec" id="importadas"><h3>Faturas importadas <small>mover para outra fatura ou desfazer</small></h3>
   ${dupl.length ? `<div class="hint row" style="margin-top:10px"><span>${dupl.map(l => esc(l[0].desc) + ' (' + l[0].n + 'x)').join(', ')} lançada mais de uma vez.</span><span class="sp"></span><button class="btn sm" data-act="corrigirDup">Corrigir</button></div>` : ''}
-  <div class="tw" style="margin-top:10px"><table><thead><tr><th>Fatura</th><th class="r">Lançamentos</th><th class="r">Valor na fatura</th><th class="r">Ações</th></tr></thead><tbody>
+  <div class="tw" style="margin-top:10px"><table class="stk stk-imp"><thead><tr><th>Fatura</th><th class="r">Lançamentos</th><th class="r">Valor na fatura</th><th class="r">Ações</th></tr></thead><tbody>
   ${ks.map(s => `<tr><td>${L.fmtYMlong(s)}</td><td class="r num">${g[s].n}</td><td class="r num">${brl(g[s].v)}</td><td class="r"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
     <select class="i" id="mv-${s}" aria-label="Mover para" style="font-size:12.5px;padding:5px 6px;width:auto">${[-3, -2, -1, 1, 2].map(k => L.addMonths(s, k)).map(o => `<option value="${o}" ${o === L.addMonths(s, -1) ? 'selected' : ''}>${L.fmtYMlong(o)}</option>`).join('')}</select>
     <button class="btn sm" data-act="moverFat" data-s="${s}">Mover</button><button class="btn sm dng" data-act="excluirFat" data-s="${s}">Excluir</button></div></td></tr>`).join('')}
@@ -836,7 +864,7 @@ function vAjustes() {
   ${secPersonalizar()}
   <section class="card sec"><h3>Categorias e orçamento mensal <small>orçamento 0 = sem limite</small></h3>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="sugerirOrc">Sugerir orçamentos pela média</button><span class="sub">Essenciais pela média dos 3 últimos meses; estilo de vida com 10% de corte.</span></div>
-    <div class="tw" style="margin-top:12px"><table><thead><tr><th>Categoria</th><th>Grupo</th><th class="r">Orçamento/mês</th></tr></thead><tbody>
+    <div class="tw" style="margin-top:12px"><table class="stk stk-cat"><thead><tr><th>Categoria</th><th>Grupo</th><th class="r">Orçamento/mês</th></tr></thead><tbody>
     ${c.cats.filter(x => x.t === 'd').map(x => `<tr><td><input class="i" style="font-size:13.5px;padding:6px 8px" id="cn-${esc(x.id)}" data-cat="${esc(x.id)}" data-k="nome" value="${esc(x.nome)}"></td><td><select class="i" style="font-size:13.5px;padding:6px 8px" id="cg-${esc(x.id)}" data-cat="${esc(x.id)}" data-k="grupo">${Object.entries(GRUPOS).map(([k, n]) => `<option value="${k}" ${x.grupo === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td class="r"><input class="i num" style="font-size:13.5px;padding:6px 8px;max-width:130px;text-align:right" id="co-${esc(x.id)}" data-cat="${esc(x.id)}" data-k="orc" inputmode="decimal" value="${x.orc ? String(x.orc).replace('.', ',') : ''}" placeholder="0"></td></tr>`).join('')}
     </tbody></table></div>
     <div class="row" style="margin-top:10px"><input class="i" id="novaCat" placeholder="Nova categoria de despesa" style="max-width:260px"><button class="btn sm" data-act="addCat">Adicionar</button><span class="sp"></span><button class="btn pri sm" data-act="salvarCats">Salvar categorias</button></div>
@@ -1073,7 +1101,7 @@ function previewImport(txt, nome, fatEscolhida) {
   const tot = sum(linhas.filter(l => !l.dup), l => l.v);
   $('#imp-prev').innerHTML = `${det ? `<p class="hint" style="margin:12px 0 0">Identifiquei a <b>fatura de ${L.fmtYMlong(det.s)}</b>, que vence ${L.fmtDia(L.janelaCiclo(det.s, F(), V()).vence)}, porque ${det.motivo}. Se não for essa, troque em "Fatura de destino".</p>` : ''}
   <div class="row" style="margin:12px 0 8px"><b>${linhas.length} linhas</b><span class="mut">${linhas.filter(l => l.dup).length} desmarcadas por duplicidade</span><span class="sp"></span><span class="num">${brl(tot)}</span></div>
-  <div class="tw" style="max-height:46vh"><table><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
+  <div class="tw" style="max-height:46vh"><table class="stk stk-pre"><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
   ${linhas.map(l => `<tr><td><input type="checkbox" id="imp-c${l.i}" ${l.dup ? '' : 'checked'}></td><td class="num">${L.fmtDia(l.d)}</td><td class="desc">${esc(l.desc)} ${l.n > 1 ? `<span class="pill">${l.k}/${l.n}</span>${l.ext ? `<span class="d2">completa a compra já lançada a partir da ${l.ext.p0}/${l.n}</span>` : l.n > l.k && !l.dup ? `<span class="d2">+ ${l.n - l.k} parcelas nas próximas faturas</span>` : ''}` : ''} ${l.dup ? `<span class="pill warn">${l.dup}</span>` : ''}</td><td><select class="i" id="imp-s${l.i}" style="font-size:12.5px;padding:5px 6px">${optCats('d', l.cat)}</select></td><td class="r num ${l.v < 0 ? 'pos' : ''}">${brl(l.v)}</td></tr>`).join('')}
   </tbody></table></div>
   <p class="sub">Compra parcelada projeta as parcelas que faltam: "Parcela 2/12" lança esta e as 10 seguintes. Na próxima fatura a parcela 3/12 é reconhecida e não duplica, e importar uma fatura anterior (1/12) completa a mesma compra. Valores negativos entram como estorno.</p>
@@ -1119,7 +1147,7 @@ function previewConta(txt) {
   const opts = l => `${optCats(l.t, l.fx ? '' : l.cat)}${fixosAtivos(l.t, l.s).length ? `<optgroup label="É o fixo…">${fixosAtivos(l.t, l.s).map(f => `<option value="fx:${esc(f.id)}" ${l.fx && l.fx.id === f.id ? 'selected' : ''}>${esc(f.desc)} (${brl0(f.v)})</option>`).join('')}</optgroup>` : ''}`;
   $('#imp-prev').innerHTML = `<p class="hint" style="margin:12px 0 0">Extrato de <b>${meses.map(L.fmtYMlong).join(', ')}</b>. Cada lançamento entra no mês da data (o salário do último dia útil fica no próprio mês). Itens reconhecidos como fixo substituem a projeção, sem somar duas vezes.</p>
   <div class="row" style="margin:12px 0 8px"><b>${linhas.length} linhas</b><span class="mut">${linhas.filter(l => !marc(l)).length} desmarcadas</span><span class="sp"></span><span class="num pos">+${brl(ent)}</span><span class="num">−${brl(sai)}</span></div>
-  <div class="tw" style="max-height:46vh"><table><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
+  <div class="tw" style="max-height:46vh"><table class="stk stk-pre"><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
   ${linhas.map(l => `<tr><td><input type="checkbox" id="ic-c${l.i}" ${marc(l) ? 'checked' : ''}></td><td class="num">${L.fmtDia(l.d)}</td><td class="desc" title="${esc(l.orig)}">${esc(l.desc)} ${l.fx ? `<span class="pill acc">fixo: ${esc(l.fx.desc)}</span>` : ''}${l.dup ? `<span class="pill warn">${l.dup}</span>` : ''}${l.ign ? `<span class="pill">${l.ign}</span>` : ''}</td><td><select class="i" id="ic-s${l.i}" style="font-size:12.5px;padding:5px 6px">${opts(l)}</select></td><td class="r num ${l.t === 'r' ? 'pos' : ''}">${l.t === 'r' ? '+' : '−'}${brl(l.v)}</td></tr>`).join('')}
   </tbody></table></div>
   <p class="sub">Para ligar um lançamento a um fixo (ex.: o Pix do aluguel), escolha o fixo no fim da lista de categorias. Investimento: o app não marca por padrão, porque aplicação e resgate se anulam; marque a aplicação se quiser contá-la como poupança.</p>
@@ -1297,12 +1325,14 @@ document.addEventListener('click', async e => {
       const g = b.dataset.g, ab = fluxoAbertos(), on = !ab.has(g);
       on ? ab.add(g) : ab.delete(g); salvarAbertos(ab);
       b.setAttribute('aria-expanded', on);
-      document.querySelectorAll(`tr[data-of="${g}"]`).forEach(r => r.hidden = !on);
+      document.querySelectorAll(`tr[data-of="${g}"], .mrow[data-of="${g}"]`).forEach(r => r.hidden = !on);
+      document.querySelectorAll(`[data-act="fxToggle"][data-g="${g}"]`).forEach(x => x.setAttribute('aria-expanded', on));
       break;
     }
     case 'fxTodos': salvarAbertos(new Set(b.dataset.v === '1' ? FLUXO_GRUPOS : [])); render(); break;
     case 'editPrev': modalPrev(b.dataset.s); break;
     case 'pvSalvar': salvarPrevisto(); break;
+    case 'fxMes': S.fxMes = b.dataset.s; render(); break;
     case 'pvEditar': S.editPrevisto = b.dataset.id; render(); setTimeout(() => { $('#pv-v')?.focus(); $('.pvcard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 30); break;
     case 'pvCancelar': S.editPrevisto = null; render(); break;
     case 'pvExcluir': confirmar(b, 'Excluir?', async () => {

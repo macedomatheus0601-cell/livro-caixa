@@ -111,7 +111,7 @@ async function excluirItens(list) {
   for (const [b, its] of Object.entries(pb)) await S.store.mergeMes(b, { items: its });
 }
 const setOvr = (s, fid, o) => S.store.mergeMes(s, { ovr: { [fid]: o } });
-function novoItem(o) { return { id: o.id || uid(), d: o.d, desc: o.desc || '', v: +o.v || 0, t: o.t || 'd', cat: o.cat || 'outros', pg: o.t === 'r' ? 'conta' : (o.pg || 'cc'), n: Math.max(1, +o.n || 1), p0: Math.max(1, +o.p0 || 1), fat: o.fat || null, nota: o.nota || '', imp: o.imp || null }; }
+function novoItem(o) { return { id: o.id || uid(), d: o.d, desc: o.desc || '', v: +o.v || 0, t: o.t || 'd', cat: o.cat || 'outros', pg: o.t === 'r' ? 'conta' : (o.pg || 'cc'), n: Math.max(1, +o.n || 1), p0: Math.max(1, +o.p0 || 1), fat: o.fat || null, nota: o.nota || '', imp: o.imp || null, ...(o.fixoId && (o.t === 'r' || o.pg === 'conta') ? { fixoId: o.fixoId } : {}), ...(o.idb ? { idb: o.idb } : {}) }; }
 
 /* ===================== análise ===================== */
 function projecao(R) {
@@ -364,7 +364,7 @@ function blocoConferencia(R, total) {
   return `<div class="divider"></div><div class="row"><span class="lbl">Conferência</span><span class="sp"></span>${pill}</div>
     <div class="kv kv3"><div><div class="lbl">Banco</div><div class="num">${brl(f.banco)}</div></div><div><div class="lbl">App</div><div class="num">${brl(total)}</div></div><div><div class="lbl">Diferença</div><div class="num ${ok ? '' : 'neg'}">${brl(dif)}</div></div></div>
     <div class="row" style="margin-top:12px">${f.paga ? `<span class="pill good">paga${f.pagaEm ? ' em ' + L.fmtDia(f.pagaEm) : ''}</span><button class="btn sm" data-act="fatPaga" data-s="${R}" data-v="0">Desfazer</button>` : `<button class="btn sm pri" data-act="fatPaga" data-s="${R}" data-v="1">Marcar como paga</button>`}
-    ${!ok && dif > 0 ? `<button class="btn sm" data-act="importar">Importar CSV</button><button class="btn sm" data-act="lancarDif" data-s="${R}" data-v="${dif}">Lançar diferença</button>` : ''}<button class="btn sm" data-act="editFat" data-s="${R}">Editar valor</button></div>
+    ${!ok && dif > 0 ? `<button class="btn sm" data-act="importar" data-tipo="cc">Importar CSV</button><button class="btn sm" data-act="lancarDif" data-s="${R}" data-v="${dif}">Lançar diferença</button>` : ''}<button class="btn sm" data-act="editFat" data-s="${R}">Editar valor</button></div>
     ${!ok ? `<p class="sub" style="margin:8px 0 0">${dif > 0 ? 'Algo ficou sem lançar. Importe o CSV da fatura para achar o que falta, ou lance a diferença em Outros.' : 'Pode haver lançamento duplicado ou estorno não registrado. Confira o Extrato com o filtro Cartão.'}</p>` : ''}`;
 }
 function blocoCategorias(R) {
@@ -442,7 +442,7 @@ function vExtrato(R) {
   const key = e => `data-act="abrir" data-src="${e.src}" data-id="${esc(e.id)}"`;
   return `<div class="row" style="margin-bottom:12px"><div class="chips">${chips.map(([k, n]) => `<button data-act="filtro" data-f="${esc(k)}" aria-pressed="${f === k}">${esc(n)}</button>`).join('')}</div><span class="sp"></span>
     <input class="i" id="busca" placeholder="Buscar" value="${esc(S.busca)}" style="max-width:200px;font-size:13.5px;padding:7px 10px">
-    <button class="btn sm" data-act="importar">Importar fatura CSV</button><button class="btn sm" data-act="exportCSV">Exportar CSV</button></div>
+    <button class="btn sm" data-act="importar" data-tipo="cc">Importar fatura</button><button class="btn sm" data-act="importar" data-tipo="conta">Importar extrato da conta</button><button class="btn sm" data-act="exportCSV">Exportar CSV</button></div>
   <div class="row" style="margin-bottom:10px;font-size:13px"><span class="ink2">${es.length} lançamentos em ${L.fmtYMlong(R)}</span><span class="sp"></span><span>Saldo do filtro <b class="num ${tot < 0 ? 'neg' : 'pos'}">${brl(tot)}</b></span></div>
   ${es.length ? `<div class="tw tx-table"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Forma</th><th class="r">Valor</th></tr></thead><tbody>
     ${es.map(e => `<tr class="click" ${key(e)}><td class="num">${e.d ? L.fmtDia(e.d) : ''}</td><td class="desc">${esc(e.desc)} ${tag(e)}</td><td>${esc(catById(e.cat).nome)}</td><td class="ink2">${forma(e)}</td><td class="r">${val(e)}</td></tr>`).join('')}
@@ -955,15 +955,32 @@ function detectarFatura(rows, nome) {
   const ult = ds[ds.length - 1];
   return { s: L.cicloDe(ult, F()), motivo: `a compra mais recente é de ${L.fmtDia(ult)}` };
 }
-function modalImport() {
-  const R = S.ref;
-  abrirModal(`<h2>Importar fatura (CSV)${xBtn}</h2>
-    <p class="ink2" style="margin-top:0">No app do banco, exporte a fatura em CSV (Nubank, Inter, C6, Itaú e outros oferecem). Colunas esperadas: data, descrição e valor.</p>
-    <div class="fgrid"><label class="f">Fatura de destino<select class="i" id="imp-fat">${[-3, -2, -1, 0, 1].map(k => L.addMonths(R, k)).map(s => `<option value="${s}" ${s === R ? 'selected' : ''}>${L.fmtYMlong(s)}</option>`).join('')}</select></label>
+function modalImport(tipo) {
+  const R = S.ref; S.impTipo = tipo || S.impTipo || 'cc';
+  abrirModal(`<h2>Importar CSV${xBtn}</h2>
+    <div class="seg" id="imp-tipo" style="margin-bottom:10px"><button type="button" data-act="impTipo" data-v="cc" aria-pressed="${S.impTipo === 'cc'}">Fatura do cartão</button><button type="button" data-act="impTipo" data-v="conta" aria-pressed="${S.impTipo === 'conta'}">Extrato da conta</button></div>
+    <p class="ink2" style="margin-top:0" id="imp-ajuda">${ajudaImport()}</p>
+    <div class="fgrid"><label class="f" id="imp-fat-l" ${S.impTipo === 'conta' ? 'hidden' : ''}>Fatura de destino<select class="i" id="imp-fat">${[-3, -2, -1, 0, 1].map(k => L.addMonths(R, k)).map(s => `<option value="${s}" ${s === R ? 'selected' : ''}>${L.fmtYMlong(s)}</option>`).join('')}</select></label>
     <label class="f">Arquivo<input class="i" type="file" id="imp-file" accept=".csv,text/csv"></label></div>
     <div id="imp-prev"></div>`);
 }
+const ajudaImport = () => S.impTipo === 'conta'
+  ? 'Exporte o extrato da conta em CSV (no Nubank: Conta › Extrato › exportar). Pode ser de um mês ainda aberto: depois suba o completo, e o que já entrou não duplica. Pagamento da fatura, investimentos e transferências entre contas suas vêm desmarcados.'
+  : 'No app do banco, exporte a fatura em CSV (Nubank, Inter, C6, Itaú e outros oferecem). Pode ser a fatura ainda aberta: ao subir a fechada, o que já entrou não duplica.';
+function setImpTipo(v) {
+  S.impTipo = v;
+  document.querySelectorAll('#imp-tipo button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  $('#imp-fat-l').hidden = v === 'conta'; $('#imp-ajuda').textContent = ajudaImport();
+  const t = previewImport.txt; if (t != null) previewImport(t, previewImport.nome);
+  else $('#imp-prev').innerHTML = '';
+}
 function previewImport(txt, nome, fatEscolhida) {
+  previewImport.txt = txt; previewImport.nome = nome;
+  if (!fatEscolhida && S.impAuto !== txt) { // 1ª leitura deste arquivo: reconhece o tipo sozinho
+    S.impAuto = txt; const ext = L.pareceExtrato(txt, nome);
+    if (ext !== (S.impTipo === 'conta')) { setImpTipo(ext ? 'conta' : 'cc'); toast(ext ? 'Parece extrato da conta: troquei para Extrato da conta.' : 'Parece fatura do cartão: troquei para Fatura do cartão.'); return; }
+  }
+  if (S.impTipo === 'conta') return previewConta(txt, nome);
   const rows = L.lerFatura(txt);
   if (!rows.length) { $('#imp-prev').innerHTML = '<p class="neg">Não reconheci lançamentos nesse arquivo. Confira se ele tem colunas de data, descrição e valor.</p>'; return; }
   const det = fatEscolhida ? null : detectarFatura(rows, nome), sel = $('#imp-fat');
@@ -993,6 +1010,66 @@ function previewImport(txt, nome, fatEscolhida) {
   </tbody></table></div>
   <p class="sub">Compra parcelada projeta as parcelas que faltam: "Parcela 2/12" lança esta e as 10 seguintes. Na próxima fatura a parcela 3/12 é reconhecida e não duplica, e importar uma fatura anterior (1/12) completa a mesma compra. Valores negativos entram como estorno.</p>
   <div class="mfoot"><span class="sp"></span><button class="btn pri" data-act="confirmarImport">Importar selecionados</button></div>`;
+}
+/* ---------- importação do extrato da conta ---------- */
+function fixosAtivos(t, s) { return S.cfg.fixos.filter(f => f.t === t && (t === 'r' || f.pg === 'conta') && (!f.ini || f.ini <= s) && (!f.fim || f.fim >= s)); }
+function diaDoFixo(f, s) { const { y, m } = L.parseYM(s); return f.dia === 'util' ? L.ultimoDiaUtil(s) : L.iso(y, m, Math.min(+f.dia || 1, L.daysIn(y, m))); }
+const difDias = (a, b) => Math.abs((new Date(a + 'T12:00') - new Date(b + 'T12:00')) / 864e5);
+function previewConta(txt) {
+  const rows = L.lerExtrato(txt);
+  if (!rows.length) { $('#imp-prev').innerHTML = '<p class="neg">Não reconheci lançamentos nesse arquivo. Confira se ele tem colunas de data, descrição e valor.</p>'; return; }
+  const exist = S.items, usados = new Set();
+  for (const e of exist) if (e.fixoId) usados.add(e.fixoId + '|' + e.d.slice(0, 7));
+  const nomeTit = S.user?.nome || '';
+  const linhas = rows.sort((a, b) => a.d.localeCompare(b.d)).map((r, i) => {
+    const t = r.v > 0 ? 'r' : 'd', v = Math.abs(r.v), s = r.d.slice(0, 7), desc = L.limpaConta(r.desc), nd = L.norm(desc);
+    let dup = '';
+    if (r.idb && exist.some(e => e.idb === r.idb)) dup = 'já lançado';
+    else if (exist.some(e => e.t === t && e.d === r.d && L.norm(e.desc) === nd && Math.abs(e.v - v) < 0.05)) dup = 'já lançado';
+    else if (exist.some(e => e.t === t && (t === 'r' || e.pg === 'conta') && !e.imp && Math.abs(e.v - v) < 0.01 && difDias(e.d, r.d) <= 1)) dup = 'parece já lançado à mão';
+    const ign = dup ? '' : L.ignorarConta(r.desc, r.v, nomeTit);
+    // é um fixo? (salário, aluguel, condomínio pagos em conta)
+    let fx = null;
+    if (!dup && !ign) {
+      let best = 1e9;
+      for (const f of fixosAtivos(t, s)) {
+        if (usados.has(f.id + '|' + s)) continue;
+        const dv = Math.abs(v - f.v) / Math.max(1, f.v), dd = difDias(r.d, diaDoFixo(f, s)), mesmaChave = L.chaveRec(desc) === (f.chave || L.chaveRec(f.desc));
+        const ok = t === 'r' ? (dv <= 0.25 && (dd <= 6 || mesmaChave)) : ((mesmaChave && dv <= 0.3) || (dv <= 0.02 && dd <= 6));
+        if (ok && dv + dd / 100 < best) { best = dv + dd / 100; fx = f; }
+      }
+      if (fx) usados.add(fx.id + '|' + s);
+      else if (fixosAtivos(t, s).some(f => usados.has(f.id + '|' + s) && Math.abs(v - f.v) / Math.max(1, f.v) <= 0.02 && L.chaveRec(desc) === (f.chave || L.chaveRec(f.desc)))) dup = 'fixo já lançado neste mês';
+    }
+    const cat = fx ? fx.cat : t === 'r' ? (S.cfg.aprend[nd] || L.catReceita(r.desc)) : L.categorizar(desc, S.cfg.aprend);
+    return { i, d: r.d, desc, orig: r.desc, t, v, s, idb: r.idb, dup, ign, fx, cat };
+  });
+  previewConta.rows = linhas;
+  const marc = l => !l.dup && !l.ign;
+  const ent = sum(linhas.filter(l => marc(l) && l.t === 'r'), l => l.v), sai = sum(linhas.filter(l => marc(l) && l.t === 'd'), l => l.v);
+  const meses = [...new Set(linhas.map(l => l.s))];
+  const opts = l => `${optCats(l.t, l.fx ? '' : l.cat)}${fixosAtivos(l.t, l.s).length ? `<optgroup label="É o fixo…">${fixosAtivos(l.t, l.s).map(f => `<option value="fx:${esc(f.id)}" ${l.fx && l.fx.id === f.id ? 'selected' : ''}>${esc(f.desc)} (${brl0(f.v)})</option>`).join('')}</optgroup>` : ''}`;
+  $('#imp-prev').innerHTML = `<p class="hint" style="margin:12px 0 0">Extrato de <b>${meses.map(L.fmtYMlong).join(', ')}</b>. Cada lançamento entra no mês da data (o salário do último dia útil fica no próprio mês). Itens reconhecidos como fixo substituem a projeção, sem somar duas vezes.</p>
+  <div class="row" style="margin:12px 0 8px"><b>${linhas.length} linhas</b><span class="mut">${linhas.filter(l => !marc(l)).length} desmarcadas</span><span class="sp"></span><span class="num pos">+${brl(ent)}</span><span class="num">−${brl(sai)}</span></div>
+  <div class="tw" style="max-height:46vh"><table><thead><tr><th></th><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th></tr></thead><tbody>
+  ${linhas.map(l => `<tr><td><input type="checkbox" id="ic-c${l.i}" ${marc(l) ? 'checked' : ''}></td><td class="num">${L.fmtDia(l.d)}</td><td class="desc" title="${esc(l.orig)}">${esc(l.desc)} ${l.fx ? `<span class="pill acc">fixo: ${esc(l.fx.desc)}</span>` : ''}${l.dup ? `<span class="pill warn">${l.dup}</span>` : ''}${l.ign ? `<span class="pill">${l.ign}</span>` : ''}</td><td><select class="i" id="ic-s${l.i}" style="font-size:12.5px;padding:5px 6px">${opts(l)}</select></td><td class="r num ${l.t === 'r' ? 'pos' : ''}">${l.t === 'r' ? '+' : '−'}${brl(l.v)}</td></tr>`).join('')}
+  </tbody></table></div>
+  <p class="sub">Para ligar um lançamento a um fixo (ex.: o Pix do aluguel), escolha o fixo no fim da lista de categorias. Investimento: o app não marca por padrão, porque aplicação e resgate se anulam; marque a aplicação se quiser contá-la como poupança.</p>
+  <div class="mfoot"><span class="sp"></span><button class="btn pri" data-act="confirmarConta">Importar selecionados</button></div>`;
+}
+async function confirmarConta() {
+  const novos = [], lote = 'c' + hoje() + '-' + uid().slice(-4), cont = {};
+  for (const l of previewConta.rows) {
+    if (!$('#ic-c' + l.i).checked) continue;
+    const sv = $('#ic-s' + l.i).value, f = sv.startsWith('fx:') ? S.cfg.fixos.find(x => x.id === sv.slice(3)) : null;
+    const cat = f ? f.cat : sv;
+    if (!f && cat !== l.cat) aprender(l.desc, cat);
+    novos.push({ ...novoItem({ d: l.d, desc: l.desc, v: l.v, t: l.t, pg: 'conta', cat, imp: lote }), ...(f ? { fixoId: f.id } : {}), ...(l.idb ? { idb: l.idb } : {}) });
+    cont[l.s] = (cont[l.s] || 0) + 1;
+  }
+  if (!novos.length) return toast('Nada selecionado.');
+  const alvo = Object.entries(cont).sort((a, b) => b[1] - a[1])[0][0];
+  if (await act(salvarItens(novos), `${novos.length} lançamentos da conta importados`)) { fecharModal(); S.ref = alvo; S.filtro = 'conta'; irPara('extrato'); }
 }
 async function confirmarImport() {
   const fat = $('#imp-fat').value, novos = [], lote = hoje() + '-' + uid().slice(-4);
@@ -1229,7 +1306,9 @@ document.addEventListener('click', async e => {
       if (ok) { toast('Aporte registrado'); fecharModal(); }
       break;
     }
-    case 'importar': if (precisa()) modalImport(); break;
+    case 'importar': if (precisa()) modalImport(b.dataset.tipo); break;
+    case 'impTipo': setImpTipo(b.dataset.v); break;
+    case 'confirmarConta': confirmarConta(); break;
     case 'confirmarImport': confirmarImport(); break;
     case 'exportCSV': exportCSV(); break;
     case 'exportFluxo': exportFluxo(); break;
@@ -1344,7 +1423,7 @@ async function boot() {
   fb.onUser(u => {
     if (u && u.uid === uidAtual) return;
     if (!u) { if (uidAtual) return location.reload(); S.precisaLogin = true; S.status = 'login'; render(); return; }
-    uidAtual = u.uid; S.user = { uid: u.uid, email: u.email }; S.precisaLogin = false; S.status = 'conectando';
+    uidAtual = u.uid; S.user = { uid: u.uid, email: u.email, nome: u.displayName || '' }; S.precisaLogin = false; S.status = 'conectando';
     if (S.demo) { S.realStore = fb.store(u.uid, erroGravacao); S.demo = false; }
     ligar(fb.store(u.uid, erroGravacao)); render();
   });

@@ -103,7 +103,13 @@ const L = (() => {
     // Fixo de cartão reconhecido na fatura: vale o lançamento real (sem duplicar).
     // Fatura já fechada e importada sem ele: não foi cobrado, não projeta.
     const fechada = state.atual && s < state.atual && tx.some(e => e.tipo === 'variavel' && e.pg === 'cc' && e.item && (e.item.imp || e.item.fat));
-    const pares = [];
+    const pares = [], fU = new Map(), eU = new Map();
+    // vínculo explícito (extrato da conta: "é o fixo Salário")
+    tx.forEach((e, j) => {
+      const id = e.item && e.item.fixoId; if (!id || eU.has(j)) return;
+      const i = fx.findIndex((f, i) => f.id === id && !fU.has(i));
+      if (i >= 0) { fU.set(i, j); eU.set(j, i); }
+    });
     fx.forEach((f, i) => {
       if (f.t !== 'd' || f.pg !== 'cc') return;
       const k = f.fixo.chave || chaveRec(f.desc);
@@ -114,7 +120,6 @@ const L = (() => {
       });
     });
     pares.sort((a, b) => a[0] - b[0]);
-    const fU = new Map(), eU = new Map();
     for (const [, i, j] of pares) if (!fU.has(i) && !eU.has(j)) { fU.set(i, j); eU.set(j, i); }
     const entradas = [
       ...tx.map((e, j) => eU.has(j) ? { ...e, tipo: 'fixo', fixoId: fx[eU.get(j)].id, reconhecido: true } : e),
@@ -247,6 +252,67 @@ const L = (() => {
     return Object.values(g).filter(l => l.length > 1 && l.every(x => Math.abs(x.v / x.n - l[0].v / l[0].n) < 1)).map(l => l.sort((a, b) => (a.p0 || 1) - (b.p0 || 1)));
   }
 
-  return { chaveRec, refDe, origemDe, recorrentes, comprasDuplicadas, pad, ym, parseYM, addMonths, diffMonths, daysIn, iso, todayISO, fmtYM, fmtYMlong, fmtDia, MESES, ultimoDiaUtil, feriados,
+  /* ---- extrato da conta corrente ---- */
+  // Nubank: Data,Valor,Identificador,Descrição (saída negativa). Outros bancos: valor único com sinal ou colunas crédito/débito.
+  function lerExtrato(txt) {
+    const rows = splitCSV(txt); if (!rows.length) return [];
+    const head = rows[0].map(h => norm(h));
+    const temHead = head.some(h => /data|date|desc|hist|valor|amount|lancamento|identificador|credito|debito/.test(h));
+    const idx = (re, ex = []) => head.findIndex((h, i) => re.test(h) && !ex.includes(i) && !/saldo/.test(h));
+    let iD = 0, iT = 1, iV = 2, iC = -1, iB = -1, iId = -1;
+    if (temHead) {
+      iD = idx(/^data|date/);
+      iT = idx(/desc|hist|lancamento|title|estabelec|detalhe|memo/, [iD]);
+      iV = idx(/^valor|amount|^valor /);
+      iC = idx(/credito|entrada/); iB = idx(/debito|saida/);
+      iId = idx(/identificador|^id$|documento|transac/);
+    }
+    const out = [];
+    for (const r of rows.slice(temHead ? 1 : 0)) {
+      const d = parseData(r[iD]), desc = (r[iT] || '').replace(/\s+/g, ' ').trim();
+      let v = iV >= 0 ? parseValor(r[iV]) : (Math.abs(parseValor(r[iC])) || 0) - (Math.abs(parseValor(r[iB])) || 0);
+      if (!d || !desc || !isFinite(v) || Math.abs(v) < 0.005) continue;
+      if (/^saldo\b|saldo (anterior|do dia|final|disponivel)/i.test(desc)) continue;
+      out.push({ d, desc, v: Math.round(v * 100) / 100, idb: iId >= 0 ? String(r[iId] || '').trim() || null : null });
+    }
+    return out;
+  }
+  // arquivo parece extrato de conta (e não fatura de cartão)?
+  function pareceExtrato(txt, nome) {
+    if (!String(txt || '').trim()) return false;
+    if (/^nu_\d+_/i.test(nome || '')) return true;
+    const h = norm(splitCSV(txt)[0]?.join(' ') || '');
+    if (/identificador|saldo/.test(h)) return true;
+    const r = lerFatura(txt); if (r.length < 3) return false;
+    return r.filter(x => x.v < 0).length / r.length > 0.5;
+  }
+  function limpaConta(s) {
+    return String(s).replace(/\s+-\s+(?:[•*]{2,}|\d{2,3}\.\d{3}|CPF|CNPJ|Ag[eê]ncia|BANCO|\d{4}\b).*$/i, '')
+      .replace(/^transfer[eê]ncia enviada pelo pix\s*-\s*/i, 'Pix enviado · ')
+      .replace(/^transfer[eê]ncia recebida pelo pix\s*-\s*/i, 'Pix recebido · ')
+      .replace(/^transfer[eê]ncia (recebida|enviada)\s*-\s*/i, (m, a) => `Transferência ${a.toLowerCase()} · `)
+      .replace(/^compra no d[eé]bito( via nupay)?\s*-\s*/i, 'Débito · ')
+      .replace(/^pagamento de boleto efetuado\s*-\s*/i, 'Boleto · ')
+      .replace(/^pagamento efetuado\s*-\s*/i, 'Pagamento · ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  // o que não deve entrar como receita/despesa: pagamento da fatura (já está no cartão),
+  // movimentação de investimento e transferência entre contas suas
+  function ignorarConta(desc, v, nomeTit) {
+    if (v < 0 && /pagamento (de |da )?fatura|pgto\.? fatura|fatura (do |de )?cart|pag(amento)? cart[aã]o de cr[eé]dito/i.test(desc)) return 'pagamento da fatura (já conta pelo cartão)';
+    if (/aplica[cç][aã]o|resgate|\brdb\b|\bcdb\b|caixinha|dinheiro (guardado|resgatado|separado)|tesouro direto|\blci\b|\blca\b|poupan[cç]a/i.test(desc)) return 'investimento (aplicação ou resgate)';
+    const nf = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const t = nf(nomeTit).split(' ').filter(w => w.length >= 3);
+    if (t.length >= 2) { const n = nf(desc); if (n.includes(t[0]) && n.includes(t[t.length - 1])) return 'transferência entre contas suas'; }
+    return '';
+  }
+  function catReceita(desc) {
+    if (/sal[aá]rio|folha|proventos|pagto? sal|vencimentos/i.test(desc)) return 'salario';
+    if (/reembolso|estorno|devolu[cç]|cashback/i.test(desc)) return 'reembolso';
+    if (/rendimento|juros|dividend/i.test(desc)) return 'rendimentos';
+    return 'outras_r';
+  }
+
+  return { lerExtrato, pareceExtrato, limpaConta, ignorarConta, catReceita, chaveRec, refDe, origemDe, recorrentes, comprasDuplicadas, pad, ym, parseYM, addMonths, diffMonths, daysIn, iso, todayISO, fmtYM, fmtYMlong, fmtDia, MESES, ultimoDiaUtil, feriados,
     fechaDia, cicloDe, janelaCiclo, dias, parcelasDe, indexar, fixosDoMes, mes, parseValor, parseData, lerFatura, categorizar, norm };
 })();

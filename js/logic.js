@@ -114,7 +114,7 @@ const L = (() => {
       if (f.t !== 'd' || f.pg !== 'cc') return;
       const k = f.fixo.chave || chaveRec(f.desc);
       tx.forEach((e, j) => {
-        if (e.tipo !== 'variavel' || e.t !== 'd' || e.pg !== 'cc' || !(e.v > 0) || chaveRec(e.desc) !== k) return;
+        if (e.tipo !== 'variavel' || e.t !== 'd' || e.pg !== 'cc' || !(e.v > 0) || !mesmaChave(chaveRec(e.desc), k)) return;
         const d = Math.abs(e.v - f.v) / Math.max(1, f.v);
         if (d <= 0.3) pares.push([d, i, j]);
       });
@@ -213,6 +213,8 @@ const L = (() => {
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 
   /* ---- recorrência e compras parceladas ---- */
+  // mesma chave, ou uma começa pela outra ("associacao unificada p" x "associacao unificada")
+  const mesmaChave = (a, b) => a === b || (a.length >= 6 && b.length >= 6 && (a.startsWith(b + ' ') || b.startsWith(a + ' ')));
   const chaveRec = s => { const n = norm(s); return n.split(' ').map(w => w.replace(/\d+/g, '')).filter(Boolean).join(' ') || n; };
   const refDe = (it, F) => it.t === 'd' && it.pg === 'cc' ? (it.fat || cicloDe(it.d, F)) : it.d.slice(0, 7);
   const origemDe = (it, F) => addMonths(refDe(it, F), -((it.p0 || 1) - 1)); // fatura da 1ª parcela
@@ -313,6 +315,6 @@ const L = (() => {
     return 'outras_r';
   }
 
-  return { lerExtrato, pareceExtrato, limpaConta, ignorarConta, catReceita, chaveRec, refDe, origemDe, recorrentes, comprasDuplicadas, pad, ym, parseYM, addMonths, diffMonths, daysIn, iso, todayISO, fmtYM, fmtYMlong, fmtDia, MESES, ultimoDiaUtil, feriados,
+  return { mesmaChave, lerExtrato, pareceExtrato, limpaConta, ignorarConta, catReceita, chaveRec, refDe, origemDe, recorrentes, comprasDuplicadas, pad, ym, parseYM, addMonths, diffMonths, daysIn, iso, todayISO, fmtYM, fmtYMlong, fmtDia, MESES, ultimoDiaUtil, feriados,
     fechaDia, cicloDe, janelaCiclo, dias, parcelasDe, indexar, fixosDoMes, mes, parseValor, parseData, lerFatura, categorizar, norm };
 })();

@@ -526,8 +526,9 @@ function linhasFluxo(R) {
       const pend = e.src === 'fixo' || s > atual;
       const put = l => { l.v[i] += e.v; if (pend) l.pend[i] += e.v; };
       if (e.t === 'r') {
-        const k = e.tipo === 'fixo' ? 'f:' + (e.fixoId || e.id) : 'c:' + e.cat;
-        put(rec[k] ||= ln(e.tipo === 'fixo' ? (fxNome[e.fixoId || e.id] || e.desc) : catById(e.cat).nome)); continue;
+        // mesma linha para o fixo "Salário" e um salário lançado à mão (categoria Salário)
+        const nome = e.tipo === 'fixo' ? (fxNome[e.fixoId || e.id] || e.desc) : catById(e.cat).nome;
+        put(rec['n:' + L.norm(nome)] ||= ln(nome)); continue;
       }
       if (isPoup(e.cat)) poup[i] += e.v;
       const G = e.pg === 'cc' ? fat : conta;

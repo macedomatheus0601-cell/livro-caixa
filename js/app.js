@@ -30,6 +30,7 @@ function mergeCfg(c) {
   out.aprend = out.aprend || {};
   out.prevMes = out.prevMes && typeof out.prevMes === 'object' ? out.prevMes : {};
   if (out.prevVar === undefined) out.prevVar = null;
+  if (!Array.isArray(out.previstos)) out.previstos = [];
   if (!Array.isArray(out.recIgnorar)) out.recIgnorar = [];
   out.painel = { ordem: [], ocultos: [], alertasOff: [], ...(x.painel || {}) };
   return out;
@@ -226,7 +227,7 @@ function render() {
   const v = { painel: vPainel, extrato: vExtrato, fluxo: vFluxo, fixos: vFixos, metas: vMetas, ajustes: vAjustes }[S.view] || vPainel;
   main.innerHTML = v(R);
   if (S.view === 'fluxo') { // abre a tabela com 2 meses antes do atual à vista
-    const tw = main.querySelector('.dre')?.closest('.tw'), th = tw?.querySelector('thead tr:last-child th.cur'), c0 = tw?.querySelector('thead tr:last-child th');
+    const tw = main.querySelector('.dretw'), th = tw?.querySelector('thead tr:last-child th.cur'), c0 = tw?.querySelector('thead tr:last-child th');
     if (th && c0) tw.scrollLeft = Math.max(0, th.offsetLeft - c0.offsetWidth - th.offsetWidth * 2);
   }
 }
@@ -321,7 +322,7 @@ function vPainel(R) {
   const vis = painelOrdem().filter(id => !S.cfg.painel.ocultos.includes(id));
   const link = `<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn sm" data-act="irPersonalizar">Personalizar painel</button></div>`;
   if (!vis.length) return `<div class="card empty"><h2>Painel vazio</h2><p>Todos os blocos estão ocultos.</p>${link}</div>`;
-  const h = `<div class="dash">${vis.map(id => B[id]()).join('')}</div>${link}`;
+  const h = `<div class="dash">${vis.map(id => B[id]().replace(/^\s*<(\w+)/, `<$1 data-b="${id}"`)).join('')}</div>${link}`;
   return h;
 }
 
@@ -451,7 +452,9 @@ function vExtrato(R) {
 }
 
 /* ---------- Fluxo de caixa (demonstrativo) ---------- */
-const FLUXO_GRUPOS = ['rec', 'fix', 'par', 'var', 'aju', 'pg'];
+const FLUXO_GRUPOS = ['rec', 'fix', 'par', 'var', 'pdesp', 'inv', 'aju', 'pg'];
+const TIPOS_PREV = { rec: ['Receita extra', '+', 'good'], desp: ['Compra ou despesa', '−', 'bad'], apl: ['Aplicação', '−', 'acc'], res: ['Resgate', '+', 'acc'] };
+const ocorrencias = p => Array.from({ length: Math.max(1, p.n || 1) }, (_, k) => L.addMonths(p.s, k));
 function fluxoAbertos() { try { return new Set(JSON.parse(localStorage.getItem('lc-fluxo') || '[]')); } catch (e) { return new Set(); } }
 function salvarAbertos(st) { try { localStorage.setItem('lc-fluxo', JSON.stringify([...st])); } catch (e) { } }
 function linhasFluxo(R) {
@@ -462,13 +465,13 @@ function linhasFluxo(R) {
   for (const m of fechados) for (const e of m.entradas) if (e.t === 'd' && e.tipo === 'variavel' && !isAjuste(e.cat)) catMed[e.cat] = (catMed[e.cat] || 0) + e.v / fechados.length;
   const varMed = sum(Object.values(catMed));
   const fxNome = Object.fromEntries(S.cfg.fixos.map(f => [f.id, f.desc]));
-  const G = { rec: {}, fix: {}, par: {}, var: {}, aju: {} };
-  const z = () => cols.map(() => 0), poup = z(), cc = z(), conta = z();
-  const add = (g, k, nome, i, v) => { (G[g][k] ||= { nome, v: z() }).v[i] += v; };
+  const G = { rec: {}, fix: {}, par: {}, var: {}, aju: {}, pdesp: {}, inv: {} };
+  const z = () => cols.map(() => 0), poup = z(), cc = z(), conta = z(), prv = z();
+  const add = (g, k, nome, i, v, est) => { const r = (G[g][k] ||= { nome, v: z(), est: !!est }); r.v[i] += v; };
   // previsão de gastos variáveis: valor do usuário (ou a média), com mudanças "a partir de" um mês
   const padrao = S.cfg.prevVar != null ? S.cfg.prevVar : Math.round(varMed);
   const prevDe = s => { let v = padrao; for (const k of Object.keys(S.cfg.prevMes).sort()) if (k <= s) v = S.cfg.prevMes[k]; return v; };
-  const prv = z();
+  const pv = S.cfg.previstos || [];
   cols.forEach((s, i) => {
     const vr = {};
     for (const e of M(s).entradas) {
@@ -482,11 +485,21 @@ function linhasFluxo(R) {
     }
     if (s >= atual) { prv[i] = Math.max(0, prevDe(s) - sum(Object.values(vr))); cc[i] += prv[i]; } // o que falta gastar até a previsão
     for (const [c, v] of Object.entries(vr)) { add('var', c, catById(c).nome, i, v); if (isPoup(c)) poup[i] += v; }
+    // lançamentos previstos pelo usuário (PLR, compras grandes, aplicações, resgates)
+    for (const p of pv) {
+      if (!ocorrencias(p).includes(s)) continue;
+      const nome = p.desc + ((p.n || 1) > 1 ? ` (${p.n}x)` : '');
+      if (p.tipo === 'rec') add('rec', 'pv' + p.id, nome + ' · previsto', i, p.v, true);
+      else if (p.tipo === 'desp') { add('pdesp', p.id, nome, i, p.v, true); conta[i] += p.v; }
+      else if (p.tipo === 'apl') { add('inv', p.id, 'Aplicação: ' + nome, i, p.v, true); conta[i] += p.v; poup[i] += p.v; }
+      else if (p.tipo === 'res') { add('inv', p.id, 'Resgate: ' + nome, i, -p.v, true); poup[i] -= p.v; }
+    }
   });
   const tot = g => cols.map((_, i) => sum(Object.values(G[g]), r => r.v[i]));
   const ord = g => Object.values(G[g]).filter(r => r.v.some(v => Math.abs(v) >= 0.5)).sort((a, b) => sum(b.v) - sum(a.v));
-  const rec = tot('rec'), fix = tot('fix'), par = tot('par'), vr = tot('var'), aju = tot('aju');
-  const desp = cols.map((_, i) => fix[i] + par[i] + vr[i] + prv[i] + aju[i]), sobra = cols.map((_, i) => rec[i] - desp[i]);
+  const tem = a => a.some(v => Math.abs(v) >= 0.5);
+  const rec = tot('rec'), fix = tot('fix'), par = tot('par'), vr = tot('var'), aju = tot('aju'), pdesp = tot('pdesp'), inv = tot('inv');
+  const desp = cols.map((_, i) => fix[i] + par[i] + vr[i] + prv[i] + aju[i] + pdesp[i] + inv[i]), sobra = cols.map((_, i) => rec[i] - desp[i]);
   let a = 0; const acum = sobra.map(v => (a += v));
   return {
     cols, atual, varMed, padrao, prevDe, rec, desp, sobra, acum, cc, conta,
@@ -497,49 +510,104 @@ function linhasFluxo(R) {
       { id: 'par', sinal: '−', nome: 'Parcelas', tot: par, det: ord('par') },
       { id: 'var', sinal: '−', nome: 'Gastos variáveis', tot: vr, det: ord('var') },
       { id: 'prv', sinal: '−', nome: 'Previsão da fatura', tot: prv, det: [], prev: true },
-      ...(aju.some(v => Math.abs(v) >= 0.5) ? [{ id: 'aju', sinal: '−', nome: 'Ajustes de saldo', tot: aju, det: ord('aju') }] : []),
+      ...(tem(pdesp) ? [{ id: 'pdesp', sinal: '−', nome: 'Compras e despesas previstas', tot: pdesp, det: ord('pdesp'), est: true }] : []),
+      ...(tem(inv) ? [{ id: 'inv', sinal: '±', nome: 'Investimentos (aplicação − resgate)', tot: inv, det: ord('inv'), est: true }] : []),
+      ...(tem(aju) ? [{ id: 'aju', sinal: '−', nome: 'Ajustes de saldo', tot: aju, det: ord('aju') }] : []),
     ],
   };
+}
+function cardPrevistos(R) {
+  const atual = cicloAtual();
+  const pv = [...(S.cfg.previstos || [])].sort((a, b) => a.s.localeCompare(b.s) || a.desc.localeCompare(b.desc));
+  const ed = pv.find(p => p.id === S.editPrevisto);
+  const x = ed || { desc: '', tipo: 'rec', v: '', s: L.addMonths(atual, 1), n: 1 };
+  const meses = Array.from({ length: 52 }, (_, k) => L.addMonths(atual, k - 3));
+  if (!meses.includes(x.s)) meses.unshift(x.s);
+  return `<section class="card pvcard"><h3>Lançamentos previstos <small>PLR, compras grandes, aplicações e resgates</small></h3>
+  <form id="pvF" class="pvform" autocomplete="off">
+    <label class="f pv-desc">Descrição<input class="i" id="pv-desc" placeholder="Ex.: PLR, entrada do carro, CDB" value="${esc(x.desc)}"></label>
+    <label class="f">Tipo<select class="i" id="pv-tipo">${Object.entries(TIPOS_PREV).map(([k, [n]]) => `<option value="${k}" ${x.tipo === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="f">Valor (R$)<input class="i num" id="pv-v" inputmode="decimal" placeholder="0,00" value="${x.v !== '' ? x.v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : ''}"></label>
+    <label class="f">Mês<select class="i" id="pv-s">${meses.map(m => `<option value="${m}" ${m === x.s ? 'selected' : ''}>${L.fmtYMlong(m)}</option>`).join('')}</select></label>
+    <label class="f">Repetir<select class="i" id="pv-n">${[1, 2, 3, 4, 5, 6, 10, 12, 18, 24, 36, 48, 60].map(n => `<option value="${n}" ${+x.n === n ? 'selected' : ''}>${n === 1 ? 'Só uma vez' : n + ' meses'}</option>`).join('')}</select></label>
+    <div class="pvbtns"><button type="button" class="btn pri" data-act="pvSalvar">${ed ? 'Salvar' : 'Adicionar'}</button>${ed ? '<button type="button" class="btn" data-act="pvCancelar">Cancelar</button>' : ''}</div>
+  </form>
+  ${pv.length ? `<div class="pvlist">${pv.map(p => { const [tn, sg, cl] = TIPOS_PREV[p.tipo] || TIPOS_PREV.desp; const fim = L.addMonths(p.s, (p.n || 1) - 1); return `<div class="pvi ${p.id === S.editPrevisto ? 'on' : ''} ${fim < atual ? 'old' : ''}">
+    <span class="pill ${cl}">${tn}</span>
+    <button type="button" class="pvname" data-act="pvEditar" data-id="${esc(p.id)}" title="Editar">${esc(p.desc)}</button>
+    <span class="mut pvwhen">${L.fmtYM(p.s)}${(p.n || 1) > 1 ? ` a ${L.fmtYM(fim)}` : ''}</span>
+    <span class="sp"></span>
+    <span class="num ${sg === '+' ? 'pos' : ''}">${sg === '+' ? '+' : '−'}${brl0(p.v)}${(p.n || 1) > 1 ? '<span class="mut">/mês</span>' : ''}</span>
+    <button type="button" class="ibtn" data-act="pvExcluir" data-id="${esc(p.id)}" aria-label="Excluir ${esc(p.desc)}">×</button></div>`; }).join('')}</div>`
+    : `<p class="sub" style="margin-top:10px">Nada lançado. O que entrar aqui aparece no demonstrativo como previsão e pode ser apagado a qualquer momento.</p>`}
+  </section>`;
 }
 function vFluxo(R) {
   const X = linhasFluxo(R), { cols, atual } = X, ab = fluxoAbertos();
   const st = s => s < atual ? 'real' : s === atual ? 'aberto' : 'prev';
   const fmt = v => Math.abs(v) < 0.5 ? '<span class="mut">–</span>' : v < 0 ? `(${brl0(-v)})` : brl0(v);
   const tds = (arr, est, f = fmt, cls = () => '') => arr.map((v, i) => `<td class="r num ${st(cols[i])} ${est && cols[i] >= atual ? 'est' : ''} ${cls(v)}">${f(v)}</td>`).join('');
+  const tdsDet = (arr, est) => arr.map((v, i) => `<td class="r num ${st(cols[i])} ${est ? 'est' : ''}">${fmt(v)}</td>`).join('');
   const chev = '<svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const sgc = g => g.sinal === '+' ? 'mais' : g.sinal === '±' ? 'mm' : 'menos';
   const grupo = g => {
-    if (g.prev) return `<tr class="g prv"><td><span class="fxg" style="cursor:default">${chev.replace('class="chev"', 'class="chev" style="visibility:hidden"')}<span class="sg">(${g.sinal})</span>${g.nome}</span></td>${g.tot.map((v, i) => cols[i] < atual ? `<td class="r num real"><span class="mut">–</span></td>` : `<td class="r num ${st(cols[i])} est"><button class="cellbtn ${S.cfg.prevMes[cols[i]] != null ? 'mk' : ''}" data-act="editPrev" data-s="${cols[i]}" aria-label="Alterar previsão de ${L.fmtYM(cols[i])}">${fmt(v)}</button></td>`).join('')}</tr>`;
+    if (g.prev) return `<tr class="g prv"><td><span class="fxg" style="cursor:default">${chev.replace('class="chev"', 'class="chev" style="visibility:hidden"')}<span class="sg menos">(${g.sinal})</span>${g.nome}</span></td>${g.tot.map((v, i) => cols[i] < atual ? `<td class="r num real"><span class="mut">–</span></td>` : `<td class="r num ${st(cols[i])} est"><button class="cellbtn ${S.cfg.prevMes[cols[i]] != null ? 'mk' : ''}" data-act="editPrev" data-s="${cols[i]}" aria-label="Alterar previsão de ${L.fmtYM(cols[i])}">${fmt(v)}</button></td>`).join('')}</tr>`;
     const on = ab.has(g.id);
-    return `<tr class="g"><td><button class="fxg" data-act="fxToggle" data-g="${g.id}" aria-expanded="${on}" ${g.det.length ? '' : 'disabled'}>${chev}<span class="sg">(${g.sinal})</span>${g.nome}</button></td>${tds(g.tot, g.est)}</tr>
-    ${g.det.map(d => `<tr class="d" data-of="${g.id}" ${on ? '' : 'hidden'}><td title="${esc(d.nome)}">${esc(d.nome)}</td>${tds(d.v, g.est)}</tr>`).join('')}`;
+    return `<tr class="g"><td><button class="fxg" data-act="fxToggle" data-g="${g.id}" aria-expanded="${on}" ${g.det.length ? '' : 'disabled'}>${chev}<span class="sg ${sgc(g)}">(${g.sinal})</span>${g.nome}</button></td>${tds(g.tot, g.est)}</tr>
+    ${g.det.map(d => `<tr class="d" data-of="${g.id}" ${on ? '' : 'hidden'}><td title="${esc(d.nome)}">${esc(d.nome)}</td>${tdsDet(d.v, g.est || d.est)}</tr>`).join('')}`;
   };
   const bands = [];
   for (const s of cols) { const k = st(s), b = bands[bands.length - 1]; if (b && b.k === k) b.n++; else bands.push({ k, n: 1 }); }
   const BN = { real: 'Realizado', aberto: 'Em aberto', prev: 'Previsto' };
   const pgOn = ab.has('pg');
   const todosAbertos = FLUXO_GRUPOS.every(g => ab.has(g));
-  return `<div class="row" style="margin-bottom:12px;align-items:flex-end"><div style="min-width:0"><h2 style="font-size:18px">Fluxo de caixa</h2>
-    <p class="sub" style="margin:2px 0 0">Mês de referência = salário do mês + fatura que vence no início do seguinte. Previsão: fixos, parcelas já lançadas e a previsão da fatura que você define.</p></div>
-    <span class="sp"></span><button class="btn sm" data-act="fxTodos" data-v="${todosAbertos ? 0 : 1}">${todosAbertos ? 'Recolher tudo' : 'Expandir tudo'}</button><button class="btn sm" data-act="exportFluxo">Exportar CSV</button></div>
-  <div class="card" style="margin-bottom:12px"><div class="row" style="align-items:flex-end;gap:14px">
-    <label class="f" style="width:240px;max-width:100%">Previsão de gastos variáveis por mês<input class="i num" id="prev-var" inputmode="decimal" placeholder="${brl0(X.varMed)} (média)" value="${S.cfg.prevVar != null ? S.cfg.prevVar.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : ''}"></label>
-    <p class="sub" style="margin:0;flex:1 1 260px;min-width:0">Quanto você pretende gastar no cartão além de fixos e parcelas. Entra como <b>Previsão da fatura</b> nos meses à frente. Para baixar aos poucos, toque no valor de um mês e mude dele em diante. Vazio usa a média dos últimos meses fechados (${brl0(X.varMed)}).</p>
-  </div></div>
-  <div class="tw"><table class="flux dre">
+  // resumo
+  const ult = cols.length - 1;
+  let fut = cols.map((_, i) => i).filter(i => cols[i] >= atual); if (!fut.length) fut = cols.map((_, i) => i);
+  const sobraFut = sum(fut, i => X.sobra[i]);
+  const txs = fut.map(i => X.taxa[i]).filter(v => v != null), txMed = txs.length ? sum(txs) / txs.length : null;
+  const iMin = fut.reduce((m, i) => X.sobra[i] < X.sobra[m] ? i : m, fut[0]);
+  const kpi = (lbl, v, sub, cls = '', k = 'accent') => `<div class="card kpi" style="--k:var(--${k})"><span class="lbl">${lbl}</span><span class="v num ${cls}">${v}</span><span class="sub">${sub}</span></div>`;
+  return `<div class="fxhead"><div style="min-width:0"><h2>Fluxo de caixa</h2>
+    <p class="sub" style="margin:2px 0 0">Mês de referência = salário do mês + fatura que vence no início do seguinte. Previsão: fixos, parcelas, a previsão da fatura e os seus lançamentos previstos.</p></div>
+    <span class="sp"></span><div class="row"><button class="btn sm" data-act="fxTodos" data-v="${todosAbertos ? 0 : 1}">${todosAbertos ? 'Recolher tudo' : 'Expandir tudo'}</button><button class="btn sm" data-act="exportFluxo">Exportar CSV</button></div></div>
+  <div class="kpis">
+    ${kpi('Sobra prevista', brl0(sobraFut), `${L.fmtYM(cols[fut[0]])} a ${L.fmtYM(cols[ult])}`, sobraFut < 0 ? 'neg' : '', sobraFut < 0 ? 'bad' : 'good')}
+    ${kpi('Acumulado no fim', brl0(X.acum[ult]), `de ${L.fmtYM(cols[0])} até ${L.fmtYM(cols[ult])}`, X.acum[ult] < 0 ? 'neg' : '')}
+    ${kpi('Poupança média prevista', pct(txMed), `meta ${pct(S.cfg.metaTaxa)}`, txMed != null && txMed < S.cfg.metaTaxa ? 'neg' : 'pos', txMed != null && txMed < S.cfg.metaTaxa ? 'warn' : 'good')}
+    ${kpi('Mês mais apertado', brl0(X.sobra[iMin]), `em ${L.fmtYMlong(cols[iMin])}: menor sobra do período`, X.sobra[iMin] < 0 ? 'neg' : '', X.sobra[iMin] < 0 ? 'bad' : 'warn')}
+  </div>
+  <div class="fxtools">
+    <section class="card prevcard"><h3>Previsão da fatura <small>gastos variáveis</small></h3>
+      <label class="f" style="margin-top:10px">Quanto pretende gastar por mês<input class="i num" id="prev-var" inputmode="decimal" placeholder="${brl0(X.varMed)} (média)" value="${S.cfg.prevVar != null ? S.cfg.prevVar.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : ''}"></label>
+      <p class="sub">No cartão, além de fixos e parcelas. Para baixar aos poucos, toque no valor de um mês na linha <b>Previsão da fatura</b>. Vazio usa a média dos meses fechados (${brl0(X.varMed)}).</p>
+    </section>
+    ${cardPrevistos(R)}
+  </div>
+  <div class="tw dretw"><table class="flux dre">
   <thead><tr class="band"><th></th>${bands.map(b => `<th colspan="${b.n}" class="${b.k}"><span>${BN[b.k]}</span></th>`).join('')}</tr>
   <tr><th>Demonstrativo</th>${cols.map(s => `<th class="r ${st(s)} ${s === atual ? 'cur' : ''}" style="cursor:pointer" data-act="irMes" data-s="${s}">${L.fmtYM(s)}</th>`).join('')}</tr></thead>
   <tbody>
-    ${grupo(X.grupos[0])}
-    ${X.grupos.slice(1).map(grupo).join('')}
+    ${X.grupos.map(grupo).join('')}
     <tr class="sub"><td><span class="sg">(=)</span>Total de despesas</td>${tds(X.desp, true)}</tr>
     <tr class="res"><td><span class="sg">(=)</span>Sobra do mês</td>${tds(X.sobra, true, fmt, v => v < 0 ? 'neg' : v > 0 ? 'pos' : '')}</tr>
     <tr class="ind"><td>Taxa de poupança</td>${tds(X.taxa, true, v => v == null ? '<span class="mut">–</span>' : pct(v), v => v != null && v < S.cfg.metaTaxa ? 'neg' : '')}</tr>
     <tr class="ind"><td>Sobra acumulada</td>${tds(X.acum, true, fmt, v => v < 0 ? 'neg' : '')}</tr>
     <tr class="g memo"><td><button class="fxg" data-act="fxToggle" data-g="pg" aria-expanded="${pgOn}">${chev}<span class="sg"></span>Como foi pago</button></td>${cols.map(s => `<td class="${st(s)}"></td>`).join('')}</tr>
     <tr class="d" data-of="pg" ${pgOn ? '' : 'hidden'}><td>Fatura do cartão</td>${tds(X.cc, true)}</tr>
-    <tr class="d" data-of="pg" ${pgOn ? '' : 'hidden'}><td>Em conta (Pix, boleto)</td>${tds(X.conta, false)}</tr>
+    <tr class="d" data-of="pg" ${pgOn ? '' : 'hidden'}><td>Em conta (Pix, boleto)</td>${tds(X.conta, true)}</tr>
   </tbody></table></div>
-  <p class="sub">Toque num grupo para abrir o detalhe. Valores em itálico são estimativa; os da Previsão da fatura são editáveis (• = mudança a partir daquele mês). Negativos entre parênteses. Toque no mês para abrir o painel dele.</p>`;
+  <p class="sub">Toque num grupo para abrir o detalhe. Itálico = previsão; os valores da Previsão da fatura são editáveis (• = mudança a partir daquele mês). Negativos entre parênteses. Toque no mês para abrir o painel dele.</p>`;
+}
+function salvarPrevisto() {
+  const desc = $('#pv-desc').value.trim(), tipo = $('#pv-tipo').value, v = valNum($('#pv-v').value), sM = $('#pv-s').value, n = Math.max(1, +$('#pv-n').value || 1);
+  if (!desc) { $('#pv-desc').focus(); return toast('Dê um nome ao lançamento.'); }
+  if (!isFinite(v) || v <= 0) { $('#pv-v').focus(); return toast('Informe um valor maior que zero.'); }
+  const id = S.editPrevisto || uid();
+  S.cfg.previstos = [...(S.cfg.previstos || []).filter(p => p.id !== id), { id, desc, tipo, v, s: sM, n }];
+  const novo = !S.editPrevisto; S.editPrevisto = null;
+  act(salvarCfg(), `${desc} ${novo ? 'lançado' : 'atualizado'} em ${L.fmtYM(sM)}${n > 1 ? ` por ${n} meses` : ''}`);
+  render();
 }
 
 /* ---------- Fixos ---------- */
@@ -1086,6 +1154,14 @@ document.addEventListener('click', async e => {
     }
     case 'fxTodos': salvarAbertos(new Set(b.dataset.v === '1' ? FLUXO_GRUPOS : [])); render(); break;
     case 'editPrev': modalPrev(b.dataset.s); break;
+    case 'pvSalvar': salvarPrevisto(); break;
+    case 'pvEditar': S.editPrevisto = b.dataset.id; render(); setTimeout(() => { $('#pv-v')?.focus(); $('.pvcard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 30); break;
+    case 'pvCancelar': S.editPrevisto = null; render(); break;
+    case 'pvExcluir': confirmar(b, 'Excluir?', async () => {
+      const p = (S.cfg.previstos || []).find(x => x.id === b.dataset.id); if (!p) return;
+      S.cfg.previstos = S.cfg.previstos.filter(x => x.id !== p.id); if (S.editPrevisto === p.id) S.editPrevisto = null;
+      if (await act(salvarCfg(), `${p.desc} excluído da previsão`)) render();
+    }); break;
     case 'pmSalvar': { const v = valNum($('#pm-v').value); if (!isFinite(v) || v < 0) return toast('Valor inválido.'); S.cfg.prevMes = { ...S.cfg.prevMes, [modalPrev.s]: v }; if (await act(salvarCfg(), `Previsão de ${brl0(v)} a partir de ${L.fmtYM(modalPrev.s)}`)) { fecharModal(); render(); } break; }
     case 'pmRemover': { const pm = { ...S.cfg.prevMes }; delete pm[modalPrev.s]; S.cfg.prevMes = pm; if (await act(salvarCfg(), 'Mudança removida')) { fecharModal(); render(); } break; }
     case 'novo': if (precisa()) modalLanc(); break;
@@ -1191,6 +1267,7 @@ function lerCats() {
 }
 document.addEventListener('submit', async e => {
   e.preventDefault();
+  if (e.target.id === 'pvF') return salvarPrevisto();
   if (e.target.id === 'onbForm') {
     const fx = [];
     const sal = valNum($('#onb-sal').value);

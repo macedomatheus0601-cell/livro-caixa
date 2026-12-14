@@ -32,6 +32,7 @@ function mergeCfg(c) {
   if (out.prevVar === undefined) out.prevVar = null;
   if (!Array.isArray(out.previstos)) out.previstos = [];
   if (!Array.isArray(out.recIgnorar)) out.recIgnorar = [];
+  out.fin = out.fin && typeof out.fin === 'object' ? out.fin : null;
   out.painel = { ordem: [], ocultos: [], alertasOff: [], ...(x.painel || {}) };
   return out;
 }
@@ -203,16 +204,17 @@ function insights(R) {
 }
 
 /* ===================== render ===================== */
-const VIEWS = [['painel', 'Painel'], ['extrato', 'Extrato'], ['fluxo', 'Fluxo de caixa'], ['fixos', 'Fixos'], ['metas', 'Metas'], ['ajustes', 'Ajustes']];
+const VIEWS = [['painel', 'Painel'], ['extrato', 'Extrato'], ['fluxo', 'Fluxo de caixa'], ['fixos', 'Fixos'], ['metas', 'Metas'], ['fin', 'Financiamento'], ['ajustes', 'Ajustes']];
 const ICON = {
   painel: '<path d="M3 13h6V3H3zM11 21h6V11h-6zM3 21h6v-6H3zM11 3v6h6V3z" transform="translate(2 0)"/>',
   extrato: '<path d="M6 4h12M6 9h12M6 14h12M6 19h8"/>',
   fluxo: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
   fixos: '<path d="M4 7h16M4 12h16M4 17h10"/><circle cx="19" cy="17" r="2"/>',
   metas: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+  fin: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
   ajustes: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
 };
-const BNAV = { painel: 'Painel', extrato: 'Extrato', fluxo: 'Fluxo', fixos: 'Fixos', metas: 'Metas', ajustes: 'Ajustes' };
+const BNAV = { painel: 'Painel', extrato: 'Extrato', fluxo: 'Fluxo', fixos: 'Fixos', metas: 'Metas', fin: 'Imóvel', ajustes: 'Ajustes' };
 
 function render() {
   const R = S.ref || cicloAtual();
@@ -222,12 +224,18 @@ function render() {
   $('#tabs').innerHTML = VIEWS.map(([k, n]) => `<a href="#${k}" ${S.view === k ? 'aria-current="page"' : ''}>${n}</a>`).join('');
   $('#bnav').innerHTML = VIEWS.map(([k]) => `<a href="#${k}" ${S.view === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>${BNAV[k]}</a>`).join('');
   renderStatus();
-  $('.fab').hidden = !!(S.precisaLogin && !S.demo);
+  $('.fab').hidden = !!(S.precisaLogin && !S.demo) || S.view === 'fin';
   const main = $('#main');
   if (S.precisaLogin && !S.demo) { main.innerHTML = vLogin(); return; }
   if (!S.loaded) { main.innerHTML = `<div class="empty"><h2>Abrindo seu livro-caixa</h2><p>Carregando lançamentos, fixos e metas.</p></div>`; return; }
-  const v = { painel: vPainel, extrato: vExtrato, fluxo: vFluxo, fixos: vFixos, metas: vMetas, ajustes: vAjustes }[S.view] || vPainel;
+  const v = { painel: vPainel, extrato: vExtrato, fluxo: vFluxo, fixos: vFixos, metas: vMetas, fin: vFin, ajustes: vAjustes }[S.view] || vPainel;
+  const fa = document.activeElement, fid = S.view === 'fin' && fa && fa.id && main.contains(fa) ? fa.id : null;
+  let fsel = null; try { if (fid && fa.selectionStart != null) fsel = [fa.selectionStart, fa.selectionEnd]; } catch { }
   main.innerHTML = v(R);
+  if (S.view === 'fin') {
+    finAtualizar();
+    const n = fid && document.getElementById(fid); if (n) { n.focus({ preventScroll: true }); try { if (fsel) n.setSelectionRange(...fsel); } catch { } }
+  }
   if (S.view === 'fluxo') { // abre a tabela com 2 meses antes do atual à vista
     const tw = main.querySelector('.dretw'), th = tw?.querySelector('thead tr:last-child th.cur'), c0 = tw?.querySelector('thead tr:last-child th');
     if (th && c0) tw.scrollLeft = Math.max(0, th.offsetLeft - c0.offsetWidth - th.offsetWidth * 2);
